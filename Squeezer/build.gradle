@@ -46,8 +46,8 @@ android {
         minSdkVersion rootProject.minSdkVersion
         targetSdkVersion rootProject.targetSdkVersion
 
-        versionCode 158
-        versionName "2.4.1"
+        versionCode 164
+        versionName "2.5.0"
 
         vectorDrawables.useSupportLibrary = true
         multiDexEnabled true

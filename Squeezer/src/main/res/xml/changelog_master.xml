@@ -2,6 +2,29 @@
 
 <changelog>
     <release
+        version="2.5.0"
+        versioncode="164">
+
+        <change>Add preset editor - contributed by Thomas Malcher</change>
+
+        <change>Handle long-running downloads</change>
+
+        <change>Improve handling of available players;
+            If the currently controlled player disappears from LMS, then automatically select another.
+            Avoid receiving and sending messages to players which LMS no longer knows.
+            If the selected player becomes available within 15 seconds, then automatically select it.
+        </change>
+
+        <change>Support HTTPS</change>
+
+        <change>Implement Jetpack Media3 to maintain compatibility with newer Android versions</change>
+
+        <change>Fix track title scrolling not smooth</change>
+
+        <change>Fix download of track may download the full album</change>
+    </release>
+
+    <release
         version="2.4.1"
         versioncode="158">
 
@@ -282,7 +305,7 @@
 
         <change>Display remaining track time. Press track time at the right of the progression bar to switch between total time and remaining time.</change>
 
-        <change>Time counter while live streaming.</change>
+        <change>Time counter while live-streaming.</change>
 
         <change>Button for players screen in top bar if room.</change>
 
@@ -782,7 +805,7 @@
             https://code.google.com/p/android-squeezer/issues/detail?id=52.</change>
 
         <change>Added an option (disabled by default) to include your e-mail address in error
-            reports. If enabled and you send an error report the developers may contact you for
+            reports. If enabled, and you send an error report the developers may contact you for
             more details.</change>
 
         <change>Fixed a crash where beginBroadcast() was being called twice.</change>

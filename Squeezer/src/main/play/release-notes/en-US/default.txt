@@ -1,7 +1,13 @@
-&bull; Optional fullscreen mode
+&bull; Preset editor - contributed by Thomas Malcher
 
-&bull; Show the currently playing track on the screensaver
+&bull; Handle long-running downloads
 
-&bull; Enable the app to be a Launcher so a device can boot directly into it
+&bull; Improve handling of available players; If the controlled player disappears, automatically select another. If the selected player gets available within 15 seconds, automatically select it.
 
-&bull; Swipe gestures for standard LMS actions. By default, swipe right for play-next, and left for add-to-end
+&bull; Support HTTPS
+
+&bull; Implement Jetpack Media3 to maintain compatibility with newer Android versions
+
+&bull; Fix track title scrolling not smooth
+
+&bull; Fix download of track may download the full album
