@@ -194,12 +194,10 @@ public class LyrionController {
     }
 
     public void stopServer() {
-        if (!isConnected()) return;
         command().cmd("stopserver").exec();
     }
 
     public void restartServer() {
-        if (!isConnected()) return;
         command().cmd("restartserver").exec();
     }
 
@@ -270,9 +268,6 @@ public class LyrionController {
     }
 
     public void togglePausePlay(LyrionPlayer player) {
-        if (!isConnected()) return;
-
-
         // May be null (e.g., connected to a server with no connected
         // players. TODO: Handle this better, since it's not obvious in the
         // UI.
@@ -301,8 +296,6 @@ public class LyrionController {
     }
 
     public boolean play() {
-        if (!isConnected()) return false;
-
         LyrionPlayer player = getActivePlayer();
         if (player != null) {
             String playStatus = player.getPlayerState().getPlayStatus();
@@ -315,7 +308,6 @@ public class LyrionController {
     }
 
     public boolean pause() {
-        if(!isConnected()) return false;
         pause(getActivePlayer(), true);
         return true;
     }
@@ -405,7 +397,7 @@ public class LyrionController {
     }
 
     public void nextTrack(LyrionPlayer player) {
-        if (!isConnected() || !isPlaying()) return;
+        if (!isPlaying()) return;
         command(player).cmd("button", "jump_fwd").exec();
     }
 
@@ -414,30 +406,26 @@ public class LyrionController {
     }
 
     public void previousTrack(LyrionPlayer player) {
-        if (!isConnected() || !isPlaying()) return;
+        if (!isPlaying()) return;
         command(player).cmd("button", "jump_rew").exec();
     }
 
     public void toggleShuffle() {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("button", "shuffle").exec();
     }
 
     public void toggleRepeat() {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("button", "repeat").exec();
     }
 
     public void setSecondsElapsed(int seconds) {
-        if (isConnected() && seconds >= 0) {
+        if (seconds >= 0) {
             activePlayerCommand().cmd("time", String.valueOf(seconds)).exec();
         }
     }
 
     public void adjustSecondsElapsed(int seconds) {
-        if (isConnected()) {
-            activePlayerCommand().cmd("time", (seconds > 0 ? "+" : "") + seconds).exec();
-        }
+        activePlayerCommand().cmd("time", (seconds > 0 ? "+" : "") + seconds).exec();
     }
 
     public String getCurrentPlaylist() {
@@ -455,34 +443,27 @@ public class LyrionController {
      * @param index the index to jump to
      */
     public void playlistIndex(int index) {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("playlist", "index", String.valueOf(index), fadeInSecs()).exec();
     }
 
     public void playlistRemove(int index) {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("playlist", "delete", String.valueOf(index)).exec();
     }
 
     public void playlistMove(int fromIndex, int toIndex) {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("playlist", "move", String.valueOf(fromIndex), String.valueOf(toIndex)).exec();
     }
 
     public void playlistClear() {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("playlist", "clear").exec();
     }
 
     public void playlistSave(String name) {
-        if (!isConnected()) return;
         activePlayerCommand().cmd("playlist", "save", name).exec();
     }
 
     public boolean button(LyrionPlayer player, IRButton button) {
-        if (!isConnected()) {
-            return false;
-        }
+        if (!isConnected()) return false;
         command(player).cmd("button", button.getFunction()).exec();
         return true;
     }
@@ -495,7 +476,6 @@ public class LyrionController {
      * @param playlist The item to assign to the preset slot.
      */
     public void setPreset(LyrionPlayer player, int key, AlarmPlaylist playlist) {
-        if (!isConnected()) return;
         // The web interface presets editor stores all items with type "audio", so mirror that.
         command(player).cmd("jivefavorites", "set_preset")
                 .param("key", key)
@@ -581,30 +561,18 @@ public class LyrionController {
     }
 
     public void action(JiveItem item, Action action) {
-        if (!isConnected()) {
-            return;
-        }
         command(getActivePlayer()).cmd(action.action.cmd).params(action.action.params(item.inputValue)).exec();
     }
 
     public void action(Action.JsonAction action) {
-        if (!isConnected()) {
-            return;
-        }
         command(getActivePlayer()).cmd(action.cmd).params(action.params).exec();
     }
 
     public void alarms(int start, ItemListCallback<Alarm> callback) {
-        if (!isConnected()) {
-            return;
-        }
         requestItems(getActivePlayer(), start, callback).cmd("alarms").param("filter", "all").exec();
     }
 
     public void alarmPlaylists(ItemListCallback<AlarmPlaylist> callback) {
-        if (!isConnected()) {
-            return;
-        }
         // The LMS documentation states that
         // The "alarm playlists" returns all the playlists, sounds, favorites etc. available to alarms.
         // This will however return only one playlist: the current playlist.
@@ -617,23 +585,14 @@ public class LyrionController {
     }
 
     public void alarmAdd(int time) {
-        if (!isConnected()) {
-            return;
-        }
         activePlayerCommand().cmd("alarm", "add").param("time", time).exec();
     }
 
     public void alarmDelete(String id) {
-        if (!isConnected()) {
-            return;
-        }
         activePlayerCommand().cmd("alarm", "delete").param("id", id).exec();
     }
 
     public void alarmSetTime(String id, int time) {
-        if (!isConnected()) {
-            return;
-        }
         activePlayerCommand().cmd("alarm", "update").param("id", id).param("time", time).exec();
     }
 
@@ -914,6 +873,7 @@ public class LyrionController {
         }
 
         protected void exec() {
+            if (!slimClient.getConnectionState().getState().isConnected()) return;
             slimClient.command(player, cmd(), params);
         }
     }

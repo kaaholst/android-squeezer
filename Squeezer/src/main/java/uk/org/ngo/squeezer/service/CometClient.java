@@ -807,6 +807,9 @@ class CometClient implements SlimClient {
     }
 
     private String exec(Request request) {
+        if (mBayeuxClient == null || !mConnectionState.getState().isConnected()) {
+            throw new IllegalStateException("Not connected to LMS");
+        }
         String responseChannel = String.format(CHANNEL_SLIM_REQUEST_RESPONSE_FORMAT, mBayeuxClient.getId(), mCorrelationId++);
         if (request.callback != null) mPendingRequests.put(responseChannel, request);
         publishMessage(request, CHANNEL_SLIM_REQUEST, responseChannel, null);
@@ -910,6 +913,9 @@ class CometClient implements SlimClient {
     }
 
     private String subscribeResponseChannel(LyrionPlayer player, String format) {
+        if (mBayeuxClient == null || !mConnectionState.getState().isConnected()) {
+            throw new IllegalStateException("Not connected to LMS");
+        }
         return String.format(format, mBayeuxClient.getId(), player.getId());
     }
 

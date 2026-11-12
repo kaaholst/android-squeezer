@@ -206,7 +206,7 @@ public class SqueezeService extends MediaSessionService implements MediaSession.
 
     @OptIn(markerClass = {UnstableApi.class})
     private void onConnectionChanged(ConnectionChanged event) {
-        triggerNotificationUpdate();
+        mediaPlayer.updateMediaSession();
     }
 
     @OptIn(markerClass = {UnstableApi.class})

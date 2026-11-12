@@ -42,7 +42,6 @@ class SqueezeboxPlayer extends SimpleBasePlayer {
     }
 
     public void updateMediaSession() {
-        Log.i(TAG, "::updateMediaSession()");
         invalidateState();
     }
 
@@ -63,70 +62,61 @@ class SqueezeboxPlayer extends SimpleBasePlayer {
         }
     }
 
-    public void onConnectionChanged() {
-        invalidateState();
-    }
-
     private List<JiveItem> playlist = null;
 
     @Override
     public @NotNull ListenableFuture<Void> handleSetDeviceVolume(int deviceVolume, int flags) {
-        lyrionController.setVolumeTo(deviceVolume);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.setVolumeTo(deviceVolume));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleIncreaseDeviceVolume(int flags) {
-        lyrionController.adjustVolume(1);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.adjustVolume(1));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleDecreaseDeviceVolume(int flags) {
-        lyrionController.adjustVolume(-1);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.adjustVolume(-1));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleSetDeviceMuted(boolean muted, int flags) {
-        lyrionController.mute(currentPlayer(), muted);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.mute(currentPlayer(), muted));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleSetPlayWhenReady(boolean play) {
-        lyrionController.pause(currentPlayer(), !play);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.pause(currentPlayer(), !play));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleStop() {
-        lyrionController.pause(currentPlayer(), true);
-        return Futures.immediateVoidFuture();
+        return runIfConnected(() -> lyrionController.pause(currentPlayer(), true));
     }
 
     @Override
     public @NotNull ListenableFuture<Void> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
-        switch (seekCommand) {
-            case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT ->
-                    lyrionController.nextTrack(currentPlayer());
-            case Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS ->
-                    lyrionController.previousTrack(currentPlayer());
-            case Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> {
-                int positionSeconds = (int) ((positionMs + 500) / 1000);
-                lyrionController.setSecondsElapsed(positionSeconds);
-            }
-            case Player.COMMAND_SEEK_TO_MEDIA_ITEM -> {
-                int positionSeconds = (int) ((positionMs + 500) / 1000);
-                lyrionController.playlistIndex(mediaItemIndex);
-                if (positionSeconds > 0) {
+        return runIfConnected(() -> {
+            switch (seekCommand) {
+                case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT ->
+                        lyrionController.nextTrack(currentPlayer());
+                case Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS ->
+                        lyrionController.previousTrack(currentPlayer());
+                case Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> {
+                    int positionSeconds = (int) ((positionMs + 500) / 1000);
                     lyrionController.setSecondsElapsed(positionSeconds);
                 }
+                case Player.COMMAND_SEEK_TO_MEDIA_ITEM -> {
+                    int positionSeconds = (int) ((positionMs + 500) / 1000);
+                    lyrionController.playlistIndex(mediaItemIndex);
+                    if (positionSeconds > 0) {
+                        lyrionController.setSecondsElapsed(positionSeconds);
+                    }
+                }
+                default -> {
+                }
             }
-            default -> {
-            }
-        }
-        return Futures.immediateVoidFuture();
+        });
     }
 
 
@@ -139,7 +129,6 @@ class SqueezeboxPlayer extends SimpleBasePlayer {
         if (currentSong == null) return new State.Builder().setPlaybackState(STATE_IDLE).build();
 
         var currentSongDuration = status.getCurrentTrackDuration();
-        var currentIndex = status.getCurrentPlaylistIndex();
 
         var metadata = new MediaMetadata.Builder()
                 .setTitle(currentSong.songInfo.title)
@@ -160,20 +149,20 @@ class SqueezeboxPlayer extends SimpleBasePlayer {
         var playlist = List.of(media);
 
         var commands = new Commands.Builder()
-                .add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
-                .add(Player.COMMAND_GET_DEVICE_VOLUME)
+                .add(COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
+                .add(COMMAND_GET_DEVICE_VOLUME)
                 .add(COMMAND_GET_CURRENT_MEDIA_ITEM)
                 .add(COMMAND_GET_METADATA)
                 .add(COMMAND_GET_TIMELINE)
                 .add(COMMAND_PLAY_PAUSE)
-                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_NEXT)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                .add(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
-                .add(Player.COMMAND_STOP)
+                .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_NEXT)
+                .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
+                .add(COMMAND_STOP)
                 .build();
 
         var playWhenReady = status.isPlaying();
@@ -198,6 +187,11 @@ class SqueezeboxPlayer extends SimpleBasePlayer {
                 .setDeviceVolume(status.getCurrentVolume())
                 .setIsDeviceMuted(status.isMuted())
                 .build();
+    }
+
+    private ListenableFuture<Void> runIfConnected(Runnable action) {
+        if (lyrionController.isConnected()) action.run();
+        return Futures.immediateVoidFuture();
     }
 
 }
