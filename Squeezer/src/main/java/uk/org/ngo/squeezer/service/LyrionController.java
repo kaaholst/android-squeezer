@@ -903,6 +903,7 @@ public class LyrionController {
 
         @Override
         protected void exec() {
+            if (!slimClient.getConnectionState().getState().isConnected()) return;
             slimClient.requestItems(player, cmd.toArray(new String[0]), params, start, pageSize, callback);
         }
     }
