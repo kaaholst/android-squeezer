@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import uk.org.ngo.squeezer.Preferences;
 import uk.org.ngo.squeezer.Squeezer;
@@ -776,7 +777,7 @@ public class LyrionController {
     }
 
     public Collection<LyrionPlayer> getPlayers() {
-        return slimClient.getConnectionState().getPlayers().values();
+        return slimClient.getConnectionState().getPlayers().values().stream().sorted().collect(Collectors.toList());
     }
 
     public Set<LyrionPlayer> getSyncGroup() {
