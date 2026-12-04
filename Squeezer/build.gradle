@@ -14,6 +14,7 @@ apply plugin: 'uk.org.ngo.gradle.slimstrings'
 
 dependencies {
     implementation 'androidx.core:core:1.19.1'
+    implementation 'androidx.media3:media3-datasource:1.11.1'
     implementation 'androidx.palette:palette:1.0.0'
     implementation 'androidx.webkit:webkit:1.17.1'
     implementation 'androidx.work:work-runtime:2.12.0'

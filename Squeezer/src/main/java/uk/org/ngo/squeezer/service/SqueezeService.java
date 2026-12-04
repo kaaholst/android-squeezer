@@ -27,6 +27,10 @@ import androidx.annotation.OptIn;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.media3.common.util.NullableType;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSourceBitmapLoader;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.session.CacheBitmapLoader;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -99,11 +103,17 @@ public class SqueezeService extends MediaSessionService implements MediaSession.
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         var activityIntent = PendingIntent.getActivity(this, 0, showNowPlaying, Intents.immutablePendingIntent());
 
+        var httpFactory = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
+        var dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
+        var bitmapLoader = new DataSourceBitmapLoader.Builder(this)
+                        .setDataSourceFactory(dataSourceFactory)
+                        .build();
+
         mediaSession = new MediaSession.Builder(this, mediaPlayer)
                 .setCallback(this)
                 .setCustomLayout(List.of(powerButton, disconnectButton))
                 .setSessionActivity(activityIntent)
-                // TODO .setBitmapLoader(CacheBitmapLoader(bitmapLoader))
+                .setBitmapLoader(new CacheBitmapLoader(bitmapLoader))
                 .build();
         addSession(mediaSession);
 
