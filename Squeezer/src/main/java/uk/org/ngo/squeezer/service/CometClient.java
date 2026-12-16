@@ -305,9 +305,7 @@ class CometClient implements SlimClient {
 
             mBayeuxClient = new SqueezerBayeuxClient(mConnectionState, url, clientTransport);
             mBayeuxClient.getChannel(Channel.META_HANDSHAKE).addListener((ClientSessionChannel.MessageListener) (channel, message) -> {
-                if (message.isSuccessful()) {
-                    onConnected();
-                } else if (!mConnectionState.canRehandshake()) {
+                if (!message.isSuccessful() && !mConnectionState.canRehandshake()) {
                     Map<String, Object> failure = Util.getRecord(message, "failure");
                     Message failedMessage = (failure != null) ? (Message) failure.get("message") : message;
                     // Advices are handled internally by the bayeux protocol, so skip these here
@@ -320,10 +318,14 @@ class CometClient implements SlimClient {
                 }
             });
             mBayeuxClient.getChannel(Channel.META_CONNECT).addListener((ClientSessionChannel.MessageListener) (channel, message) -> {
-                // Advices are handled internally by the bayeux protocol, so skip these here
-                if (!message.isSuccessful() && (getAdviceAction(message.getAdvice()) == null)) {
-                    Log.w(TAG, "Unsuccessful message on connect channel: " + message.getJSON());
-                    disconnect(false);
+                if (message.isSuccessful()) {
+                    onConnected();
+                } else {
+                    // Advices are handled internally by the bayeux protocol, so skip these here
+                    if (getAdviceAction(message.getAdvice()) == null) {
+                        Log.w(TAG, "Unsuccessful message on connect channel: " + message.getJSON());
+                        disconnect(false);
+                    }
                 }
             });
 
@@ -359,20 +361,16 @@ class CometClient implements SlimClient {
 
         String clientId = mBayeuxClient.getId();
         mBayeuxClient.getChannel(String.format(CHANNEL_SLIM_REQUEST_RESPONSE_FORMAT, clientId, "*")).subscribe(this::parseRequestResponse);
-        mBayeuxClient.getChannel(String.format(CHANNEL_SERVER_STATUS_FORMAT, clientId)).subscribe(this::parseServerStatus);
+        mBayeuxClient.getChannel(String.format(CHANNEL_SERVER_STATUS_FORMAT, clientId)).subscribe(this::parseServerStatus, (channel, message) -> {
+            // Subscribe to server changes
+            Request request = serverStatusRequest().param("subscribe", String.valueOf(SERVER_STATUS_INTERVAL));
+            publishMessage(request, CHANNEL_SLIM_SUBSCRIBE, String.format(CHANNEL_SERVER_STATUS_FORMAT, clientId), null);
+        });
         mBayeuxClient.getChannel(String.format(CHANNEL_PLAYER_STATUS_FORMAT, clientId, "*")).subscribe(this::parsePlayerStatus);
         mBayeuxClient.getChannel(String.format(CHANNEL_DISPLAY_STATUS_FORMAT, clientId, "*")).subscribe(this::parseDisplayStatus);
         mBayeuxClient.getChannel(String.format(CHANNEL_MENU_STATUS_FORMAT, clientId, "*")).subscribe(this::parseMenuStatus);
 
-        // Request server status
-        requestServerStatus();
-
-        // Subscribe to server changes
-        {
-            Request request = serverStatusRequest().param("subscribe", String.valueOf(SERVER_STATUS_INTERVAL));
-            publishMessage(request, CHANNEL_SLIM_SUBSCRIBE, String.format(CHANNEL_SERVER_STATUS_FORMAT, clientId), null);
-        }
-    }
+   }
 
     private void parseRequestResponse(ClientSessionChannel channel, Message message) {
         Request request = mPendingRequests.get(message.getChannel());
