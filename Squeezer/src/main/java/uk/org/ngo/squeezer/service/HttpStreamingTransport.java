@@ -23,7 +23,6 @@ import org.eclipse.jetty.util.ssl.SslContextFactory;
 import java.io.EOFException;
 import java.net.URI;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.text.MessageFormat;
 import java.text.ParseException;
 import java.util.ArrayList;
@@ -35,7 +34,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 
 
 public class HttpStreamingTransport extends HttpClientTransport implements MessageClientTransport {
@@ -111,12 +109,22 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
         }
         shutdownScheduler();
         _delegate.disconnect("Aborted");
+        try {
+            _httpClient.stop();
+        } catch (Exception e) {
+            Log.w(TAG, "Error stopping HttpClient", e);
+        }
     }
 
     @Override
     public void terminate()
     {
         shutdownScheduler();
+        try {
+            _httpClient.stop();
+        } catch (Exception e) {
+            Log.w(TAG, "Error stopping HttpClient", e);
+        }
         super.terminate();
     }
 
@@ -141,9 +149,7 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
                 // alive, but SN and LMS sees this as a connection request, and instead relies on an active
                 // subscribe query (serverstatus or playerstatus) to provide keep-alive messages from the server
                 // to the client.
-                if (!_delegate.isConnected()) {
-                    _delegate.connect(listener, message);
-                } else {
+                if (!_delegate.connect(listener, message)) {
                     Log.v(TAG, "Attempt to resend connect message, but we refuse that");
                 }
             } else {
@@ -154,9 +160,7 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
                         message.setClientId(null);
                     }
 
-                    if (_delegate.isConnected()) {
-                        _delegate.disconnect("Disconnect to prepare for a new handshake");
-                    }
+                    _delegate.disconnect("Disconnect to prepare for a new handshake");
                 }
                 transportMessages.add(message);
             }
@@ -168,7 +172,6 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
     private void transportSend(final TransportListener listener, final List<Message.Mutable> requestMessages) {
         final Request request = buildRequest(requestMessages);
 
-        // TODO maybe add this to build request and use requests property instead of connectExchange in delegate
         synchronized (this) {
             if (_aborted) throw new IllegalStateException("Aborted");
             _requests.add(request);
@@ -292,166 +295,213 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
     }
 
     private class Delegate {
-        private final AtomicReference<Request> request = new AtomicReference<>();
-        private final AtomicReference<Exchange> connectExchange = new AtomicReference<>();
-        private final StringBuilder unprocessed = new StringBuilder();
+        private final Object connectLock = new Object();
+        private Request request;
+        private ConnectionState connectionState = ConnectionState.DISCONNECTED;
+        private Exchange connectExchange;
+        private StreamProcessor streamProcessor;
 
-        private final Response.Listener.Adapter streamingListener = new Response.Listener.Adapter() {
-            @Override
-            public void onContent(Response response, ByteBuffer content) {
-                int remaining = content.remaining();
-                if (remaining > 0) {
-                    byte[] bytes = new byte[remaining];
-                    content.get(bytes);
-                    onData(new String(bytes, StandardCharsets.UTF_8));
-                } else {
-                    Log.w(TAG, MessageFormat.format("Queuing skipped, empty content: {0}", content));
+        private Response.Listener.Adapter streamingListener(StreamProcessor processor) {
+            return new Response.Listener.Adapter() {
+
+                @Override
+                public void onContent(Response response, ByteBuffer content) {
+                    processor.accept(content);
                 }
-            }
 
-            @Override
-            public void onSuccess(Response response) {
-                if (isConnected()) Log.i(TAG, MessageFormat.format("onSuccess({0})", response));
-            }
+                @Override
+                public void onSuccess(Response response) {
+                    if (processor.isActive()) Log.i(TAG, MessageFormat.format("onSuccess({0})", response));
+                }
 
-            @Override
-            public void onFailure(Response response, Throwable failure) {
-                if (isConnected()) fail(failure, MessageFormat.format("onFailure({0})", response));
-            }
+                @Override
+                public void onFailure(Response response, Throwable failure) {
+                    fail(processor, failure, MessageFormat.format("onFailure({0})", response));
+                }
 
-            @Override
-            public void onComplete(Result result) {
-                if (isConnected()) disconnect(MessageFormat.format("onComplete({0})", result));
-            }
-        };
-
-        private boolean isConnected() {
-            return request.get() != null;
+                @Override
+                public void onComplete(Result result) {
+                    disconnect(processor, MessageFormat.format("onComplete({0})", result));
+                }
+            };
         }
 
-        public void connect(final TransportListener listener, final Message.Mutable message) {
-            Log.v(TAG, "Connect delegate");
-            Request request = buildRequest(List.of(message));
-            request.timeout(-1, TimeUnit.MILLISECONDS);
-            request.idleTimeout(CometClient.SERVER_STATUS_TIMEOUT, TimeUnit.MILLISECONDS);
-            registerMessage(message, listener);
-            request.send(streamingListener);
-            this.request.set(request);
+        private void timeout(Exchange exchange) {
+            DetachedConnection detached = detach(exchange, null);
+            if (detached == null) return;
+            exchange.task.cancel(false);
+            if (detached.request != null) detached.request.abort(new EOFException("Expired"));
+            exchange.listener.onFailure(new TimeoutException(), List.of(exchange.message));
+        }
+
+        public boolean connect(final TransportListener listener, final Message.Mutable message) {
+            synchronized (connectLock) {
+                if (connectionState != ConnectionState.DISCONNECTED) return false;
+
+                Log.v(TAG, "Connect delegate");
+                Request request = buildRequest(List.of(message));
+                request.timeout(-1, TimeUnit.MILLISECONDS);
+                request.idleTimeout(CometClient.SERVER_STATUS_TIMEOUT, TimeUnit.MILLISECONDS);
+
+                Exchange exchange = new Exchange(message, listener);
+                StreamProcessor processor = new StreamProcessor(streamProcessorListener());
+                connectExchange = exchange;
+                streamProcessor = processor;
+                connectionState = ConnectionState.CONNECTING;
+                //Log.d(TAG, "Registering " + connectExchange);
+
+                // Schedule a task to expire if the maxNetworkDelay elapses
+                long maxNetworkDelay = getMaxNetworkDelay();
+                exchange.task = _scheduler.schedule(() -> timeout(exchange), maxNetworkDelay, TimeUnit.MILLISECONDS);
+
+                this.request = request;
+                request.send(streamingListener(processor));
+            }
+            return true;
+        }
+
+        private DetachedConnection detach() {
+            return detach(null, null);
+        }
+
+        private DetachedConnection detach(Exchange expectedExchange, StreamProcessor expectedProcessor) {
+            synchronized (connectLock) {
+                if (expectedExchange != null && connectExchange != expectedExchange) return null;
+                if (expectedProcessor != null && streamProcessor != expectedProcessor) return null;
+
+                DetachedConnection detached = new DetachedConnection(request, connectExchange, streamProcessor);
+                request = null;
+                connectExchange = null;
+                streamProcessor = null;
+                connectionState = ConnectionState.DISCONNECTED;
+                if (detached.streamProcessor != null) detached.streamProcessor.deactivate();
+                return detached;
+            }
         }
 
         private void disconnect(String reason) {
-            Request request = this.request.getAndSet(null);
-            if (request != null) {
+            DetachedConnection detached = detach();
+            disconnect(detached, reason);
+        }
+
+        private void disconnect(StreamProcessor processor, String reason) {
+            DetachedConnection detached = detach(null, processor);
+            if (detached != null) disconnect(detached, reason);
+        }
+
+        private void disconnect(DetachedConnection detached, String reason) {
+            if (detached.exchange != null) detached.exchange.task.cancel(false);
+            if (detached.request != null) {
                 Log.v(TAG, "Disconnect delegate, reason: " + reason);
-                request.abort(new EOFException(reason));
+                detached.request.abort(new EOFException(reason));
             }
         }
 
-        private void fail(Throwable failure, String reason) {
-            disconnect(reason);
-            Exchange exchange = connectExchange.get();
-            if (exchange != null) {
-                Message.Mutable message = exchange.message;
-                if (deregisterMessage(message) == exchange) {
-                    exchange.listener.onFailure(failure, List.of(message));
-                }
+        private void fail(StreamProcessor processor, Throwable failure, String reason) {
+            DetachedConnection detached = detach(null, processor);
+            if (detached != null) fail(detached, failure, reason);
+        }
+
+        private void fail(DetachedConnection detached, Throwable failure, String reason) {
+            if (detached.exchange != null) detached.exchange.task.cancel(false);
+            if (detached.request != null) {
+                Log.v(TAG, "Disconnect delegate, reason: " + reason);
+                detached.request.abort(new EOFException(reason));
+            }
+            if (detached.exchange != null) {
+                detached.exchange.listener.onFailure(failure, List.of(detached.exchange.message));
             } else {
                 _listener.onFailure(failure, List.of());
             }
         }
 
-        private void registerMessage(final Message.Mutable message, final TransportListener listener) {
-            synchronized (this) {
-                // Schedule a task to expire if the maxNetworkDelay elapses
-                long maxNetworkDelay = getMaxNetworkDelay();
-                ScheduledFuture<?> task = _scheduler.schedule(() -> fail(new TimeoutException(), "Expired"), maxNetworkDelay, TimeUnit.MILLISECONDS);
-
-                Exchange exchange = new Exchange(message, listener, task);
-                //Log.d(TAG, "Registering " + exchange);
-                connectExchange.set(exchange);
-            }
+        private boolean isConnect(Message.Mutable message) {
+            return Channel.META_CONNECT.equals(message.getChannel());
         }
 
-        private Exchange deregisterMessage(Message.Mutable message) {
-            Exchange exchange = Channel.META_CONNECT.equals(message.getChannel()) ? connectExchange.get() : null;
-            //Log.d(TAG, "Deregistering " + exchange + " for message " + message);
-            if (exchange != null) exchange.task.cancel(false);
-
-            return exchange;
-        }
-
-        private void onData(String data) {
-//            if (data.length() > 68)
-//                Log.v(TAG,MessageFormat.format("onData: {0} ... {1}", data.substring(0, 32), data.substring(data.length()-32)));
-//            else
-//                Log.v(TAG,MessageFormat.format("onData: {0}", data));
-            unprocessed.append(data);
-            if (unprocessed.length() >= 2 && unprocessed.lastIndexOf("}]") == unprocessed.length()-2) {
-                try {
-                    //Log.v(TAG, MessageFormat.format("Received messages[{0}]: {1}", unprocessed.length(), unprocessed.toString()));
-                    List<String> split = splitMessageArrays(unprocessed.toString());
-                    List<List<Message.Mutable>> messagesLists = new ArrayList<>(split.size());
-                    for (String s : split) messagesLists.add(parseMessages(s));
-                    unprocessed.setLength(0);
-                    for (List<Message.Mutable> messages : messagesLists) onMessages(messages);
-                } catch (ParseException x) {
-                    Log.i(TAG, "Incomplete response, wait for next chunk");
+        private StreamProcessor.Listener streamProcessorListener() {
+            return new StreamProcessor.Listener() {
+                @Override
+                public void onArray(StreamProcessor processor, String json) {
+                    try {
+                        List<Message.Mutable> messages = parseMessages(json);
+                        //Log.v(TAG, "Received messages " + json);
+                        onMessages(processor, messages);
+                    } catch (ParseException x) {
+                        fail(processor, x, "ParseException");
+                    }
                 }
-            }
+
+                @Override
+                public void onFailure(StreamProcessor processor, Throwable failure, String reason) {
+                    fail(processor, failure, reason);
+                }
+            };
         }
 
-        private void onMessages(List<Message.Mutable> messages) {
+        private void onMessages(StreamProcessor processor, List<Message.Mutable> messages) {
             for (Message.Mutable message : messages) {
                 //Log.v(TAG,MessageFormat.format("Received message: {0}", message));
-                if (isReply(message)) {
-                    Exchange exchange = deregisterMessage(message);
+                if (isConnect(message)) {
+                    Exchange exchange;
+                    boolean mismatchedReply;
+                    synchronized (connectLock) {
+                        if (streamProcessor != processor) continue;
+                        exchange = connectionState == ConnectionState.CONNECTING ? connectExchange : null;
+                        mismatchedReply = exchange != null
+                                && (exchange.message.getId() == null
+                                || !exchange.message.getId().equals(message.getId()));
+                        if (mismatchedReply) exchange = null;
+                        if (exchange != null) {
+                            connectExchange = null;
+                            connectionState = ConnectionState.CONNECTED;
+                        }
+                    }
                     if (exchange != null) {
+                        exchange.task.cancel(false);
                         exchange.listener.onMessages(List.of(message));
+                    } else if (mismatchedReply) {
+                        Log.d(TAG, MessageFormat.format("Ignoring connect reply {0}; it does not match the pending request", message));
                     } else if (message.containsKey("error")) {
-                        fail(null, "Received error: " +  message);
                         _listener.onFailure(null, List.of(message));
                     } else {
                         // If the exchange is missing, then the message has expired, and we do not notify
                         Log.d(TAG, "Could not find request for reply " +  message);
                     }
                 } else {
+                    synchronized (connectLock) {
+                        if (streamProcessor != processor) continue;
+                    }
                     _listener.onMessages(List.of(message));
                 }
             }
         }
-
-        private List<String> splitMessageArrays(String s) {
-            List<String> split = new ArrayList<>();
-            int p, p0 = 0;
-            while ((p = s.indexOf("][", p0)) >= 0) {
-                split.add(s.substring(p0, p+1));
-                p0 = p+1;
-            }
-            if (p0 < s.length()) split.add(s.substring(p0));
-            return split;
-        }
     }
 
-    private static class Exchange {
+    private enum ConnectionState {
+        DISCONNECTED,
+        CONNECTING,
+        CONNECTED
+    }
+
+    private static final class Exchange {
         private final Message.Mutable message;
         private final TransportListener listener;
-        private final ScheduledFuture<?> task;
+        private ScheduledFuture<?> task;
 
-        public Exchange(Message.Mutable message, TransportListener listener, ScheduledFuture<?> task) {
+        private Exchange(Message.Mutable message, TransportListener listener) {
             this.message = message;
             this.listener = listener;
-            this.task = task;
         }
 
         @NonNull
-        @Override
         public String toString() {
             return getClass().getSimpleName() + " " + message;
         }
+
     }
 
-    private static boolean isReply(Message message) {
-        return message.isMeta() || message.isPublishReply();
+    private record DetachedConnection(Request request, Exchange exchange, StreamProcessor streamProcessor) {
     }
 
 
