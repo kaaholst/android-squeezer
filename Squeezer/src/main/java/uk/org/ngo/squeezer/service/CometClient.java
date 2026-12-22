@@ -871,12 +871,14 @@ class CometClient implements SlimClient {
 
     @Override
     public void requestPlayerStatus(LyrionPlayer player) {
+        if (!mConnectionState.getState().isConnected()) return;
         Request request = statusRequest(player);
         publishMessage(request, CHANNEL_SLIM_REQUEST, subscribeResponseChannel(player, CHANNEL_PLAYER_STATUS_FORMAT), null);
     }
 
     @Override
     public void subscribePlayerStatus(final LyrionPlayer player, final PlayerState.PlayerSubscriptionType subscriptionType) {
+        if (!mConnectionState.getState().isConnected()) return;
         Request request = statusRequest(player).param("subscribe", subscriptionType.getStatus());
         publishMessage(request, CHANNEL_SLIM_SUBSCRIBE, subscribeResponseChannel(player, CHANNEL_PLAYER_STATUS_FORMAT), new PublishListener() {
             @Override
@@ -891,12 +893,14 @@ class CometClient implements SlimClient {
 
     @Override
     public void subscribeDisplayStatus(LyrionPlayer player, boolean subscribe) {
+        if (!mConnectionState.getState().isConnected()) return;
         Request request = request(player, "displaystatus").param("subscribe", subscribe ? "showbriefly" : "");
         publishMessage(request, CHANNEL_SLIM_SUBSCRIBE, subscribeResponseChannel(player, CHANNEL_DISPLAY_STATUS_FORMAT), mPublishListener);
     }
 
     @Override
     public void subscribeMenuStatus(LyrionPlayer player, boolean subscribe) {
+        if (!mConnectionState.getState().isConnected()) return;
         if (subscribe)
             subscribeMenuStatus(player);
         else
