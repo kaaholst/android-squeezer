@@ -213,45 +213,39 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
                                     message.remove(Message.DATA_FIELD);
                                 }
 
-                                if (message.isMeta() && message.isSuccessful()) {
-                                    Map<String, Object> advice = message.getAdvice();
-                                    if (advice != null) {
-                                        Log.v(TAG, message.getChannel() + " advice: " + advice);
+                                if (message.isMeta()) {
+                                    for (Message.Mutable requestMessage : requestMessages) {
+                                        if (requestMessage.getChannel().equals(message.getChannel())) {
+                                            // LMS does not put ID on all replies.
+                                            // In this case we use the id from a request with the same channel as this response.
+                                            if (message.getId() == null) message.setId(requestMessage.getId());
 
-                                        // Make sure interval is zero so we can send connect and rehandshake message
-                                        // immediately.
-                                        advice.put(Message.INTERVAL_FIELD, 0);
-                                    }
-                                }
-
-                                if (message.isSuccessful()) {
-                                    if (Channel.META_DISCONNECT.equals(message.getChannel())) {
-                                        _delegate.disconnect("Disconnect");
-                                    }
-                                } else {
-                                    // LMS does not put ID on all replies. In this case we look for a request with the same
-                                    // channel as this response, and use the id from that request.
-                                    if (message.isPublishReply() && message.getId() == null) {
-                                        for (Message.Mutable requestMessage : requestMessages) {
-                                            if (requestMessage.getChannel().equals(message.getChannel())) {
-                                                message.setId(requestMessage.getId());
+                                            // The cometd library expects the subscription field to be echoed by the server.
+                                            // LMS doesn't always do that. E.g. seen for failing messages.
+                                            // In this case use the subscription field from a request with the same channel as this response.
+                                            if (Channel.META_SUBSCRIBE.equals(message.getChannel()) && message.get(Message.SUBSCRIPTION_FIELD) == null) {
+                                                message.put(Message.SUBSCRIPTION_FIELD, requestMessage.get(Message.SUBSCRIPTION_FIELD));
                                             }
                                         }
                                     }
-                                }
 
-                                if (Channel.META_SUBSCRIBE.equals(message.getChannel()) && message.get(Message.SUBSCRIPTION_FIELD) == null) {
-                                    // The cometd library expects the subscription field to be echoed by the server.
-                                    // LMS doesn't always do that. E.g. seen for failing messages.
-                                    // In this case we look for a request with the same channel as this response, and
-                                    // use the subscription field from that request.
-                                    for (Message.Mutable requestMessage : requestMessages) {
-                                        if (requestMessage.getChannel().equals(message.getChannel())) {
-                                            message.put(Message.SUBSCRIPTION_FIELD, requestMessage.get(Message.SUBSCRIPTION_FIELD));
+                                    if (message.isSuccessful()) {
+                                        Map<String, Object> advice = message.getAdvice();
+                                        if (advice != null) {
+                                            Log.v(TAG, message.getChannel() + " advice: " + advice);
+
+                                            // Make sure interval is zero so we can send connect and rehandshake message
+                                            // immediately.
+                                            advice.put(Message.INTERVAL_FIELD, 0);
+                                        }
+
+                                        if (Channel.META_DISCONNECT.equals(message.getChannel())) {
+                                            _delegate.disconnect("Disconnect");
                                         }
                                     }
                                 }
                             }
+
                             listener.onMessages(responseMessages);
                         } catch (ParseException x) {
                             listener.onFailure(x, requestMessages);
@@ -443,18 +437,19 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
             for (Message.Mutable message : messages) {
                 //Log.v(TAG,MessageFormat.format("Received message: {0}", message));
                 if (isConnect(message)) {
-                    Exchange exchange;
-                    boolean mismatchedReply;
+                    Exchange exchange = null;
+                    boolean mismatchedReply = false;
                     synchronized (connectLock) {
                         if (streamProcessor != processor) continue;
-                        exchange = connectionState == ConnectionState.CONNECTING ? connectExchange : null;
-                        mismatchedReply = exchange != null
-                                && (exchange.message.getId() == null
-                                || !exchange.message.getId().equals(message.getId()));
-                        if (mismatchedReply) exchange = null;
-                        if (exchange != null) {
-                            connectExchange = null;
-                            connectionState = ConnectionState.CONNECTED;
+                        if (connectionState == ConnectionState.CONNECTING) {
+                            if (message.getId() == null) message.setId(connectExchange.message.getId());
+                            if (connectExchange.message.getId().equals(message.getId())) {
+                                exchange = connectExchange;
+                                connectExchange = null;
+                                connectionState = ConnectionState.CONNECTED;
+                            } else {
+                                mismatchedReply = true;
+                            }
                         }
                     }
                     if (exchange != null) {
