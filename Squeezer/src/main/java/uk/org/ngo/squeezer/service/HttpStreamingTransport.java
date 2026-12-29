@@ -109,23 +109,27 @@ public class HttpStreamingTransport extends HttpClientTransport implements Messa
         }
         shutdownScheduler();
         _delegate.disconnect("Aborted");
-        try {
-            _httpClient.stop();
-        } catch (Exception e) {
-            Log.w(TAG, "Error stopping HttpClient", e);
-        }
+        stopHttpClient();
     }
 
     @Override
     public void terminate()
     {
         shutdownScheduler();
-        try {
-            _httpClient.stop();
-        } catch (Exception e) {
-            Log.w(TAG, "Error stopping HttpClient", e);
-        }
+        stopHttpClient();
         super.terminate();
+    }
+
+    private void stopHttpClient() {
+        Thread stopThread = new Thread(() -> {
+            try {
+                _httpClient.stop();
+            } catch (Exception e) {
+                Log.w(TAG, "Error stopping HttpClient", e);
+            }
+        }, "HttpClient-Stop");
+        stopThread.setDaemon(true);
+        stopThread.start();
     }
 
     private void shutdownScheduler()
