@@ -110,7 +110,7 @@ public class LyrionController {
     }
 
     private void onPlayStatusChanged(PlayStatusChanged event) {
-        callStateHelper.mutedPlayers.remove(event.player.getId());
+        if (PlayerState.PLAY_STATE_PLAY.equals(event.playStatus)) callStateHelper.mutedPlayers.remove(event.player.getId());
         if (event.player.equals(getActivePlayer())) {
             updateScrobbling();
         }
